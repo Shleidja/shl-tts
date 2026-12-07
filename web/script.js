@@ -7,7 +7,20 @@
     const LOCK_STORAGE_KEY = 'shl_tts_panel_locked';
 
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    // Gain audio_mixer : 1.0 à 2.0 (la piste TTS ne peut qu'être amplifiée, jusqu'à +6 dB)
+    const MAX_MIXER_GAIN = 2.0;
+    // Limiteur juste avant la sortie : au-delà de 100 %, évite la saturation sur les voix fortes
+    const limiter = audioCtx.createDynamicsCompressor();
+    limiter.threshold.value = -1;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.1;
+    limiter.connect(audioCtx.destination);
     let currentAudioSource = null;
+    let currentGainNode = null;
+    let currentClipVolume = 1.0;
+    let mixerVolumeMultiplier = 1.0;
     let previousTtsText = '';
     let editingPresetIndex = -1;
     let cooldownTimerInterval = null;
@@ -58,11 +71,29 @@
             try { currentAudioSource.stop(); } catch (e) { }
             currentAudioSource = null;
         }
+        currentGainNode = null;
     }
 
-    async function playAudioFromBase64(base64Data, volumeLevel) {
+    function setMixerVolume(vol) {
+        mixerVolumeMultiplier = Math.min(MAX_MIXER_GAIN, Math.max(0.0, typeof vol === 'number' ? vol : 1.0));
+        if (currentGainNode) {
+            const target = Math.min(MAX_MIXER_GAIN, Math.max(0.0, currentClipVolume * mixerVolumeMultiplier));
+            try {
+                currentGainNode.gain.setTargetAtTime(target, audioCtx.currentTime, 0.015);
+            } catch (e) {
+                currentGainNode.gain.value = target;
+            }
+        }
+    }
+
+    async function playAudioFromBase64(base64Data, volumeLevel, mixerVol) {
         try {
             stopAudioPlayback();
+
+            if (typeof mixerVol === 'number') {
+                mixerVolumeMultiplier = Math.min(MAX_MIXER_GAIN, Math.max(0.0, mixerVol));
+            }
+            currentClipVolume = Math.min(1.0, Math.max(0.0, volumeLevel || 1.0));
 
             if (audioCtx.state === 'suspended') {
                 await audioCtx.resume();
@@ -79,15 +110,19 @@
             source.buffer = audioBuffer;
 
             const gainNode = audioCtx.createGain();
-            gainNode.gain.value = Math.min(1.0, Math.max(0.0, volumeLevel || 1.0));
+            gainNode.gain.value = Math.min(MAX_MIXER_GAIN, Math.max(0.0, currentClipVolume * mixerVolumeMultiplier));
 
             source.connect(gainNode);
-            gainNode.connect(audioCtx.destination);
+            gainNode.connect(limiter);
             source.start(0);
 
             currentAudioSource = source;
+            currentGainNode = gainNode;
             source.onended = () => {
-                currentAudioSource = null;
+                if (currentAudioSource === source) {
+                    currentAudioSource = null;
+                    currentGainNode = null;
+                }
                 fetch(`https://${GetParentResourceName()}/audioEnded`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -501,9 +536,12 @@
             case 'stopAudio':
                 stopAudioPlayback();
                 break;
+            case 'setMixerVolume':
+                setMixerVolume(data.volume);
+                break;
             case 'playAudio':
                 if (data.audio) {
-                    await playAudioFromBase64(data.audio, data.volume);
+                    await playAudioFromBase64(data.audio, data.volume, data.mixerVolume);
                 }
                 break;
         }

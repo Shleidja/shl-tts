@@ -316,11 +316,59 @@ RegisterNUICallback('cycleVoice', function(data, cb)
 end)
 
 -- ==========================================================
+-- Intégration audio_mixer (volume TTS en temps réel)
+-- ==========================================================
+-- audio_mixer règle la piste TTS entre 100 % et 200 % : gain de 1.0 à 2.0 (limité côté NUI)
+local MAX_MIXER_GAIN = 2.0
+
+local function getAudioMixerTtsVolume()
+    if GetResourceState('audio_mixer') ~= 'started' then
+        return 1.0
+    end
+    local ok, vol = pcall(function()
+        return exports['audio_mixer']:GetVolume('shl_tts')
+    end)
+    if ok and type(vol) == 'number' then
+        return math.max(0.0, math.min(MAX_MIXER_GAIN, vol))
+    end
+    return 1.0
+end
+
+local function pushMixerVolumeToNui(vol)
+    SendNUIMessage({ type = 'setMixerVolume', volume = vol })
+end
+
+AddEventHandler('audio_mixer:volumeChanged', function(channelId, effectiveVolume)
+    if channelId == 'shl_tts' and type(effectiveVolume) == 'number' then
+        pushMixerVolumeToNui(math.max(0.0, math.min(MAX_MIXER_GAIN, effectiveVolume)))
+    end
+end)
+
+AddEventHandler('audio_mixer:settingsLoaded', function()
+    pushMixerVolumeToNui(getAudioMixerTtsVolume())
+end)
+
+AddEventHandler('audio_mixer:ready', function()
+    pushMixerVolumeToNui(getAudioMixerTtsVolume())
+end)
+
+AddEventHandler('onClientResourceStop', function(resName)
+    if resName == 'audio_mixer' then
+        pushMixerVolumeToNui(1.0)
+    end
+end)
+
+-- ==========================================================
 -- Événements Réseau
 -- ==========================================================
 RegisterNetEvent('shl_tts:playAudio', function(audioBase64, volume, senderName, speakerServerId)
     beginTtsPlaybackForSpeaker(speakerServerId)
-    SendNUIMessage({ type = 'playAudio', audio = audioBase64, volume = volume })
+    SendNUIMessage({
+        type = 'playAudio',
+        audio = audioBase64,
+        volume = volume,
+        mixerVolume = getAudioMixerTtsVolume(),
+    })
     --TriggerEvent('chat:addMessage', { color = {100, 200, 255}, args = {('TTS [%s]'):format(senderName), '🔊'} })
 end)
 
