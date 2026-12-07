@@ -24,6 +24,22 @@ local function ensureLocalServerId()
     return localServerId
 end
 
+local function startNotepadEmoteIfLocal(speakerServerId)
+    if not speakerServerId then return end
+    if speakerServerId ~= ensureLocalServerId() then return end
+    -- Elixir_Animation / DPEmotes : lance l'emote côté joueur (répliquée visuellement)
+    ExecuteCommand('e notepad')
+end
+
+local function stopEmoteIfLocal(speakerServerId)
+    if not speakerServerId then return end
+    if speakerServerId ~= ensureLocalServerId() then return end
+    -- On tente plusieurs commandes "cancel" selon les ressources (inoffensif si inconnues)
+    ExecuteCommand('e c')
+    ExecuteCommand('e cancel')
+    ExecuteCommand('emotecancel')
+end
+
 local function drawText3D(x, y, z, text)
     SetDrawOrigin(x, y, z, 0)
     SetTextScale(0.30, 0.30)
@@ -67,6 +83,7 @@ local function beginTtsPlaybackForSpeaker(speakerServerId)
     end
     isAudioPlaying = true
     activeSpeakerServerId = speakerServerId
+    startNotepadEmoteIfLocal(speakerServerId)
     startSpeakerIndicatorThread()
 end
 
@@ -75,6 +92,7 @@ endTtsPlayback = function()
     local speakerServerId = activeSpeakerServerId
     isAudioPlaying = false
     activeSpeakerServerId = nil
+    stopEmoteIfLocal(speakerServerId)
 end
 
 AddEventHandler('onClientResourceStart', function (resourceName)
