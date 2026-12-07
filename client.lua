@@ -15,6 +15,7 @@ local localServerId = nil
 local isAudioPlaying = false
 local activeSpeakerServerId = nil
 local speakerIndicatorThreadRunning = false
+local emoteStartedByTts = false     -- vrai seulement si CE script a lancé l'emote
 local endTtsPlayback -- forward declaration (utilisé avant définition)
 
 local function ensureLocalServerId()
@@ -76,14 +77,21 @@ local function startSpeakerIndicatorThread()
     end)
 end
 
-local function beginTtsPlaybackForSpeaker(speakerServerId)
+local function beginTtsPlaybackForSpeaker(speakerServerId, noEmote)
     -- stop précédent état si un nouveau TTS démarre
     if isAudioPlaying then
         endTtsPlayback()
     end
     isAudioPlaying = true
     activeSpeakerServerId = speakerServerId
-    startNotepadEmoteIfLocal(speakerServerId)
+
+    -- noEmote : lecture déclenchée par un script (réseau de statues, etc.),
+    -- on ne sort pas le carnet de notes.
+    if not noEmote then
+        startNotepadEmoteIfLocal(speakerServerId)
+        emoteStartedByTts = true
+    end
+
     startSpeakerIndicatorThread()
 end
 
@@ -92,7 +100,12 @@ endTtsPlayback = function()
     local speakerServerId = activeSpeakerServerId
     isAudioPlaying = false
     activeSpeakerServerId = nil
-    stopEmoteIfLocal(speakerServerId)
+
+    -- On n'annule que l'emote que l'on a nous-mêmes lancée
+    if emoteStartedByTts then
+        emoteStartedByTts = false
+        stopEmoteIfLocal(speakerServerId)
+    end
 end
 
 AddEventHandler('onClientResourceStart', function (resourceName)
@@ -361,8 +374,8 @@ end)
 -- ==========================================================
 -- Événements Réseau
 -- ==========================================================
-RegisterNetEvent('shl_tts:playAudio', function(audioBase64, volume, senderName, speakerServerId)
-    beginTtsPlaybackForSpeaker(speakerServerId)
+RegisterNetEvent('shl_tts:playAudio', function(audioBase64, volume, senderName, speakerServerId, noEmote)
+    beginTtsPlaybackForSpeaker(speakerServerId, noEmote)
     SendNUIMessage({
         type = 'playAudio',
         audio = audioBase64,
